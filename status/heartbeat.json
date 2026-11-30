@@ -35,6 +35,12 @@
       "status": "ok",
       "duration_s": 5.52,
       "version": "f6557a4"
+    },
+    "runnervm3lb7s": {
+      "last_run": "2026-11-30T08:15:27.612926",
+      "status": "ok",
+      "duration_s": 5.27,
+      "version": "2e5f160"
     }
   },
   "last_telegram_iso": "2026-11-28T10:01:55.752588",
