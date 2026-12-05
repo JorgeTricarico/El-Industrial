@@ -1,14 +1,14 @@
 {
   "nodes": {
     "raspberrypi5": {
-      "version": "a6dba19",
-      "last_pulled_iso": "2026-12-04T22:00:07.601743",
-      "last_run": "2026-12-04T22:00:08.156291",
-      "last_outcome": "dup_skip",
+      "version": "97d6a43",
+      "last_pulled_iso": "2026-12-05T10:00:09.456362",
+      "last_run": "2026-12-05T10:02:19.642366",
+      "last_outcome": "updated",
       "role_declared": "primary",
-      "note": "commit-marker [run:26-12-04] con update real ya presente",
+      "note": "update_products+nightly OK",
       "status": "ok",
-      "duration_s": 8.61
+      "duration_s": 7.68
     },
     "DESKTOP-MI43BOU": {
       "version": "246f299",
@@ -43,11 +43,11 @@
       "version": "2e5f160"
     }
   },
-  "last_telegram_iso": "2026-12-04T10:01:14.730728",
+  "last_telegram_iso": "2026-12-05T10:02:16.502185",
   "last_telegram_provider": "gemini",
   "tenants": {
     "el-industrial": {
-      "last_telegram_iso": "2026-12-04T10:01:14.730728",
+      "last_telegram_iso": "2026-12-05T10:02:16.502185",
       "last_telegram_provider": "gemini"
     },
     "demo-electricidad": {
