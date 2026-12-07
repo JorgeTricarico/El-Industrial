@@ -41,6 +41,12 @@
       "status": "ok",
       "duration_s": 5.27,
       "version": "2e5f160"
+    },
+    "runnervm5g69j": {
+      "last_run": "2026-12-07T08:09:12.904041",
+      "status": "ok",
+      "duration_s": 5.33,
+      "version": "79b659a"
     }
   },
   "last_telegram_iso": "2026-12-05T10:02:16.502185",
