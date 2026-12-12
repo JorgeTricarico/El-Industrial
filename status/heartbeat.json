@@ -1,12 +1,12 @@
 {
   "nodes": {
     "raspberrypi5": {
-      "version": "720b09e",
-      "last_pulled_iso": "2026-12-12T10:00:09.345780",
-      "last_run": "2026-12-12T10:01:42.966486",
-      "last_outcome": "updated",
+      "version": "69907c7",
+      "last_pulled_iso": "2026-12-12T20:00:12.949958",
+      "last_run": "2026-12-12T20:00:13.160824",
+      "last_outcome": "dup_skip",
       "role_declared": "primary",
-      "note": "update_products+nightly OK",
+      "note": "commit-marker [run:26-12-12] con update real ya presente",
       "status": "ok",
       "duration_s": 5.54
     },
