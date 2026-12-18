@@ -1,9 +1,9 @@
 {
   "nodes": {
     "raspberrypi5": {
-      "version": "9885702",
-      "last_pulled_iso": "2026-12-17T20:00:06.069046",
-      "last_run": "2026-12-17T20:00:06.198319",
+      "version": "fb41f34",
+      "last_pulled_iso": "2026-12-17T22:00:08.893599",
+      "last_run": "2026-12-17T22:00:09.030597",
       "last_outcome": "dup_skip",
       "role_declared": "primary",
       "note": "commit-marker [run:26-12-17] con update real ya presente",
