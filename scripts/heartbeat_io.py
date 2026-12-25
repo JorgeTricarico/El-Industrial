@@ -33,6 +33,23 @@ NODE_FIELDS = (
     "last_run", "status", "duration_s", "version", "last_pulled_iso",
 )
 
+EPHEMERAL_PREFIXES = ("runnervm", "fv-az")
+
+
+def is_ephemeral_runner(node_name):
+    """True para hostnames efimeros de GitHub Actions."""
+    if not node_name:
+        return False
+    low = str(node_name).lower()
+    return low == "github-actions" or any(low.startswith(p) for p in EPHEMERAL_PREFIXES)
+
+
+def normalize_node_name(node_name):
+    """Normaliza runners efimeros de GH Actions a 'github-actions'."""
+    if os.environ.get("GITHUB_ACTIONS") == "true" or is_ephemeral_runner(node_name):
+        return "github-actions"
+    return node_name
+
 
 def _hb_path(status_dir):
     return os.path.join(status_dir, "heartbeat.json")
@@ -74,6 +91,7 @@ def _write(status_dir, hb):
 
 def write_node(status_dir, node_name, fields):
     """Mergea fields en hb['nodes'][node_name]. Preserva otros nodos."""
+    node_name = normalize_node_name(node_name)
     hb = read(status_dir)
     nodes = hb.setdefault("nodes", {})
     entry = nodes.setdefault(node_name, {})

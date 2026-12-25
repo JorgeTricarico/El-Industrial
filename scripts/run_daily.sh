@@ -243,22 +243,21 @@ if [ $PY_EXIT_CODE -ne 0 ]; then
     if [ $PY_EXIT_CODE -eq 3 ]; then
         # supplier_down es una condicion ESPERADA y manejada: el proveedor no
         # respondio (timeout/500). El filler garantizado Lun-Sab cubre al
-        # cliente igual. NO es CRITICO — reservamos esa palabra para fallos
-        # inesperados (exit != 3). Ver CLAUDE.md Regla #2 (no sobre-alarmar).
+        # cliente igual. NO es CRITICO ni dispara AIOps por cada corrida —
+        # healthcheck escala solo si Bertual lleva >24h sin responder.
         log_message "AVISO: proveedor no respondio (supplier_down, exit 3). El filler Lun-Sab cubre al cliente."
         pulse "supplier_down" "proveedor caido (timeout/500)"
-        FAIL_REASON="supplier_down: API de Bertual caida o timeout. Exit=$PY_EXIT_CODE. Stderr: $UPDATE_STDERR_SNIPPET"
     else
         log_message "CRITICO: update_products fallo con codigo $PY_EXIT_CODE."
         pulse "supplier_fail" "update_products exit=$PY_EXIT_CODE"
         FAIL_REASON="supplier_fail: update_products exit=$PY_EXIT_CODE. Stderr: $UPDATE_STDERR_SNIPPET"
+        # AIOps solo para fallos inesperados (no supplier_down transitorio)
+        log_message "Lanzando AIOps remediation con contexto del fallo..."
+        python3 "$SCRIPT_DIR/aiops_remediate.py" "$FAIL_REASON" >>"$LOG_FILE" 2>&1 || true
     fi
     # Igual corremos nightly_report: la garantia Lun-Sab mandara filler supplier_down.
     log_message "Corriendo nightly_report para filler 'supplier_down'..."
     python3 "$SCRIPT_DIR/nightly_report.py" >>"$LOG_FILE" 2>&1 || true
-    # AIOps: diagnostico automatico del fallo con contexto completo
-    log_message "Lanzando AIOps remediation con contexto del fallo..."
-    python3 "$SCRIPT_DIR/aiops_remediate.py" "$FAIL_REASON" >>"$LOG_FILE" 2>&1 || true
     # Commit/push del heartbeat para trazabilidad
     git add status/heartbeat.json 2>/dev/null || true
     if ! git diff --cached --quiet 2>/dev/null; then

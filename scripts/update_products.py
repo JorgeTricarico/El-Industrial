@@ -350,7 +350,8 @@ def main(argv=None):
     argv = argv if argv is not None else sys.argv[1:]
     silent = "--silent" in argv
 
-    host = socket.gethostname()
+    import heartbeat_io
+    host = heartbeat_io.normalize_node_name(socket.gethostname())
     start_ts = time.time()
     peer_status = check_node_status("100.115.152.45")
 

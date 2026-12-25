@@ -375,3 +375,72 @@ def test_smoke_import_system_audit():
     import system_audit
     assert hasattr(system_audit, "main")
     assert hasattr(system_audit, "check_tenants_deploys")
+
+
+def test_check_tenants_deploys_skips_testing(monkeypatch, tmp_path):
+    """Tenants en state=testing (ej. demo-electricidad) no deben alertar por data estatica."""
+    _make_tenant_dir(tmp_path, "demo", gz_age_hours=500)
+    monkeypatch.setattr(system_audit, "TENANTS_DIR", str(tmp_path / "tenants"))
+    monkeypatch.setattr(system_audit, "TENANT_DEPLOY_STALE_HOURS", 48)
+    assert system_audit.check_tenants_deploys([{"slug": "demo", "state": "testing"}]) == []
+
+
+def test_check_node_heartbeats_ignores_ephemeral_and_optional_when_primary_ok(monkeypatch, tmp_path):
+    infra = tmp_path / "infra"
+    infra.mkdir()
+    (infra / "nodes.yml").write_text(
+        "nodes:\n"
+        "  - hostname: pi5\n"
+        "    role: primary\n"
+        "    state: active\n"
+        "  - hostname: laptop-wsl\n"
+        "    role: backup\n"
+        "    optional: true\n"
+        "    state: active\n"
+    )
+    status = tmp_path / "status"
+    status.mkdir()
+    fresh = datetime.now().isoformat()
+    old = (datetime.now() - timedelta(days=20)).isoformat()
+    (status / "heartbeat.json").write_text(json.dumps({
+        "nodes": {
+            "pi5": {"last_run": fresh},
+            "laptop-wsl": {"last_run": old},
+            "runnervmxyz99": {"last_run": old},
+        }
+    }))
+    monkeypatch.setattr(system_audit, "BASE_DIR", str(tmp_path))
+    monkeypatch.setattr(system_audit, "STATUS_DIR", str(status))
+    monkeypatch.setattr(system_audit, "NODE_OFFLINE_DAYS", 7)
+    assert system_audit.check_node_heartbeats() == []
+    assert system_audit.check_cluster_registry() == []
+
+
+def test_check_node_heartbeats_alerts_optional_when_primary_down(monkeypatch, tmp_path):
+    infra = tmp_path / "infra"
+    infra.mkdir()
+    (infra / "nodes.yml").write_text(
+        "nodes:\n"
+        "  - hostname: pi5\n"
+        "    role: primary\n"
+        "    state: active\n"
+        "  - hostname: laptop-wsl\n"
+        "    role: backup\n"
+        "    optional: true\n"
+        "    state: active\n"
+    )
+    status = tmp_path / "status"
+    status.mkdir()
+    old = (datetime.now() - timedelta(days=20)).isoformat()
+    (status / "heartbeat.json").write_text(json.dumps({
+        "nodes": {
+            "pi5": {"last_run": old},
+            "laptop-wsl": {"last_run": old},
+        }
+    }))
+    monkeypatch.setattr(system_audit, "BASE_DIR", str(tmp_path))
+    monkeypatch.setattr(system_audit, "STATUS_DIR", str(status))
+    monkeypatch.setattr(system_audit, "NODE_OFFLINE_DAYS", 7)
+    problems = system_audit.check_node_heartbeats()
+    assert any("pi5" in p for p in problems)
+    assert any("laptop-wsl" in p for p in problems)

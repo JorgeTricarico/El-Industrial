@@ -118,11 +118,10 @@ def test_no_alerta_por_backup_que_dup_skipea(tmp_path, monkeypatch):
 
 
 def test_alerta_por_fallo_RECIENTE_de_nodo(tmp_path, monkeypatch):
-    """Si un nodo fallo RECIEN (last_outcome de fallo + reciente), SI alerta.
-    No perdemos deteccion de fallos reales al filtrar los viejos."""
+    """Si un nodo fallo RECIEN con un fallo REAL del nodo (ej. pull_fail), SI alerta."""
     recent = datetime.now().isoformat()
     _write_multinode(tmp_path, {
-        "raspberrypi": {"last_run": recent, "last_outcome": "supplier_down", "status": "supplier_down"},
+        "raspberrypi": {"last_run": recent, "last_outcome": "pull_fail", "status": "ok"},
     })
     monkeypatch.setattr(healthcheck, "STATUS_DIR", str(tmp_path / "status"))
     monkeypatch.setattr(healthcheck, "detect_public_site_stale", lambda: [])
@@ -131,23 +130,62 @@ def test_alerta_por_fallo_RECIENTE_de_nodo(tmp_path, monkeypatch):
     assert any("ultima corrida fallo" in p for p in problems)
 
 
-def test_diagnose_alerta_si_supplier_down_sostenido(tmp_path, monkeypatch):
-    """P13: 3 supplier_down seguidos = outage sostenido, debe alertar.
+def test_no_alerta_por_nodo_con_supplier_down_reciente(tmp_path, monkeypatch):
+    """Un nodo cuyo ultimo outcome fue supplier_down NO esta roto: solo Bertual no respondio."""
+    recent = datetime.now().isoformat()
+    _write_multinode(tmp_path, {
+        "raspberrypi": {"last_run": recent, "last_outcome": "supplier_down", "status": "supplier_down"},
+    })
+    monkeypatch.setattr(healthcheck, "STATUS_DIR", str(tmp_path / "status"))
+    monkeypatch.setattr(healthcheck, "detect_public_site_stale", lambda: [])
+    status, problems = healthcheck.diagnose()
+    assert status == "ok", f"supplier_down en el nodo no debe marcar nodo caido: {problems}"
 
-    Antes solo se miraba api_fail, dejando pasar supplier_down sostenido hasta
-    el stale check de 26h. Gap cerrado 2026-07-01."""
-    iso = datetime.now().isoformat()
-    write_heartbeat(tmp_path, iso)
+
+def test_diagnose_alerta_si_supplier_down_sostenido(tmp_path, monkeypatch):
+    """4 supplier_down seguidos cubriendo >= 24h = outage sostenido, debe alertar."""
+    now = datetime.now()
+    write_heartbeat(tmp_path, now.isoformat())
     write_metrics(tmp_path, [
-        {"ts": iso, "api": "supplier_down", "node": "raspberrypi", "tenant": "el-industrial"},
-        {"ts": iso, "api": "supplier_down", "node": "raspberrypi", "tenant": "el-industrial"},
-        {"ts": iso, "api": "supplier_down", "node": "raspberrypi", "tenant": "el-industrial"},
+        {"ts": (now - timedelta(hours=30)).isoformat(), "api": "supplier_down", "node": "raspberrypi", "tenant": "el-industrial"},
+        {"ts": (now - timedelta(hours=20)).isoformat(), "api": "supplier_down", "node": "raspberrypi", "tenant": "el-industrial"},
+        {"ts": (now - timedelta(hours=10)).isoformat(), "api": "supplier_down", "node": "raspberrypi", "tenant": "el-industrial"},
+        {"ts": now.isoformat(), "api": "supplier_down", "node": "raspberrypi", "tenant": "el-industrial"},
     ])
     monkeypatch.setattr(healthcheck, "STATUS_DIR", str(tmp_path / "status"))
     monkeypatch.setattr(healthcheck, "detect_public_site_stale", lambda: [])
     status, problems = healthcheck.diagnose()
     assert status == "alert"
-    assert any("Proveedor caido sostenido" in p for p in problems)
+    assert any("sin respuesta sostenida" in p for p in problems)
+
+
+def test_diagnose_no_alerta_supplier_down_transitorio_menos_24h(tmp_path, monkeypatch):
+    """4 supplier_down dentro de 6h es una caida transitoria de Bertual -> no spammear."""
+    now = datetime.now()
+    write_heartbeat(tmp_path, now.isoformat())
+    write_metrics(tmp_path, [
+        {"ts": (now - timedelta(hours=6)).isoformat(), "api": "supplier_down", "node": "raspberrypi", "tenant": "el-industrial"},
+        {"ts": (now - timedelta(hours=4)).isoformat(), "api": "supplier_down", "node": "raspberrypi", "tenant": "el-industrial"},
+        {"ts": (now - timedelta(hours=2)).isoformat(), "api": "supplier_down", "node": "raspberrypi", "tenant": "el-industrial"},
+        {"ts": now.isoformat(), "api": "supplier_down", "node": "raspberrypi", "tenant": "el-industrial"},
+    ])
+    monkeypatch.setattr(healthcheck, "STATUS_DIR", str(tmp_path / "status"))
+    monkeypatch.setattr(healthcheck, "detect_public_site_stale", lambda: [])
+    status, problems = healthcheck.diagnose()
+    assert status == "ok", f"caida transitoria <24h no debe alertar: {problems}"
+
+
+def test_diagnose_ignora_runners_efimeros(tmp_path, monkeypatch):
+    """Hostnames efimeros runnervm* no cuentan como nodos locales ni disparan falsos fallos."""
+    recent = datetime.now().isoformat()
+    _write_multinode(tmp_path, {
+        "raspberrypi5": {"last_run": recent, "last_outcome": "updated", "status": "ok"},
+        "runnervmabc12": {"last_run": recent, "last_outcome": "pull_fail", "status": "error"},
+    })
+    monkeypatch.setattr(healthcheck, "STATUS_DIR", str(tmp_path / "status"))
+    monkeypatch.setattr(healthcheck, "detect_public_site_stale", lambda: [])
+    status, problems = healthcheck.diagnose()
+    assert status == "ok", f"runner efimero no debe alertar: {problems}"
 
 
 def test_diagnose_no_alerta_supplier_down_aislado(tmp_path, monkeypatch):

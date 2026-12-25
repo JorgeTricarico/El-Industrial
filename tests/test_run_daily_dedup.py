@@ -163,6 +163,8 @@ def test_supplier_down_logs_aviso_not_critico(fake_repo):
         f"Esperaba wording AVISO para supplier_down. stdout={out[-500:]}"
     assert "CRITICO: update_products" not in out, \
         f"supplier_down NO debe loguear CRITICO. stdout={out[-500:]}"
+    assert "Lanzando AIOps" not in out, \
+        f"supplier_down NO debe lanzar AIOps por corrida. stdout={out[-500:]}"
     assert result.returncode == 3
 
 
@@ -177,6 +179,8 @@ def test_non_supplier_failure_still_critico(fake_repo):
     out = result.stdout + result.stderr
     assert "CRITICO: update_products fallo con codigo 5" in out, \
         f"Fallo inesperado debe seguir siendo CRITICO. stdout={out[-500:]}"
+    assert "Lanzando AIOps" in out, \
+        f"Fallo inesperado debe lanzar AIOps. stdout={out[-500:]}"
     assert result.returncode == 5
 
 

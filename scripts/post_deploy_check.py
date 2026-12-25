@@ -235,14 +235,19 @@ def check_tenant(tenant):
         pass  # no freshness check
     else:
         import re
+        from datetime import timedelta
         m = re.search(r"(\d{2}-\d{2}-\d{2})", local_fname)
         if m:
             yy, mm, dd = m.group(1).split("-")
             try:
                 file_date = datetime.strptime(f"20{yy}-{mm}-{dd}", "%Y-%m-%d")
-                age_h = (datetime.now() - file_date).total_seconds() / 3600
-                if age_h > 26:
-                    problems.append(f"{slug}: data servida es del {file_date.date()} ({age_h:.0f}h atras). Update_products no esta corriendo o no escribe al tenant.")
+                now_dt = datetime.now()
+                # Weekend-aware + gracia hasta 20h (mismo criterio que healthcheck.py)
+                effective_deploy = file_date + timedelta(hours=20)
+                age_h = max(0, (now_dt - effective_deploy).total_seconds() / 3600)
+                threshold_h = 50 if (now_dt.weekday() == 6 or (now_dt.weekday() == 0 and now_dt.hour < 20)) else 26
+                if age_h > threshold_h:
+                    problems.append(f"{slug}: data servida es del {file_date.date()} ({age_h:.0f}h atras, umbral {threshold_h}h). Update_products no esta corriendo o no escribe al tenant.")
             except ValueError:
                 pass
 

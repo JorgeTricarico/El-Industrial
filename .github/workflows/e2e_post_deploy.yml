@@ -33,12 +33,12 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install deps
         run: |
-          npm install
+          npm ci --no-audit --no-fund || npm install --no-audit --no-fund
           npx playwright install chromium --with-deps
 
       - name: Run E2E contra Netlify de produccion
@@ -54,10 +54,9 @@ jobs:
           retention-days: 14
 
       - name: Alerta Telegram al admin si fallo
-        # Solo en cron real (schedule). Si dispare manual (workflow_dispatch),
-        # ya estoy mirando el resultado yo mismo — no spamear el chat por
-        # iteraciones de debug. Aplica el mismo principio en healthcheck/audit.
-        if: failure() && github.event_name == 'schedule'
+        # Solo si fallo el paso E2E real (no un fallo de npm install / infra GH)
+        # y solo en cron real (schedule).
+        if: steps.e2e.outcome == 'failure' && github.event_name == 'schedule'
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           # Preferir canal tecnico si esta configurado, sino comercial (legacy).

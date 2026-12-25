@@ -3,6 +3,7 @@
  */
 
 import { formatProductPrice } from './currency.js?v=1.5';
+import * as analytics from './analytics.js?v=1.8';
 
 export const elements = {
     productTableBody: document.querySelector("#productTable tbody"),
@@ -21,6 +22,34 @@ let allProducts = [];
 let currentConfig = {};
 let itemsPerPage = 40;
 let currentIndex = 0;
+const seenTooltipCodes = new Set();
+let tooltipListenersAttached = false;
+
+const attachTooltipAnalytics = () => {
+    if (tooltipListenersAttached || !elements.productTableBody) return;
+    tooltipListenersAttached = true;
+
+    const handleTooltipEvent = (event) => {
+        const cell = event.target?.closest?.('.col-precio');
+        if (!cell) return;
+        const row = cell.closest('tr');
+        if (!row) return;
+        const codeEl = row.querySelector('.product-code');
+        const brandEl = row.querySelector('.brand-badge');
+        const code = (codeEl?.textContent || '').replace(/^Cód:\s*/i, '').trim();
+        const brand = (brandEl?.textContent || '').replace(/^Marca:\s*/i, '').trim();
+        if (!code || seenTooltipCodes.has(code)) return;
+        seenTooltipCodes.add(code);
+        analytics.track('price_tooltip_view', {
+            product_code: code,
+            brand,
+            show_in_ars: Boolean(currentConfig.showInARS)
+        });
+    };
+
+    elements.productTableBody.addEventListener('mouseenter', handleTooltipEvent, true);
+    elements.productTableBody.addEventListener('focusin', handleTooltipEvent);
+};
 
 export const toggleLoader = (show) => {
     elements.loader.classList.toggle("hidden", !show);
@@ -60,6 +89,7 @@ const createRow = (product, config) => {
 };
 
 export const renderProducts = (products, config, append = false) => {
+    attachTooltipAnalytics();
     if (!append) {
         elements.productTableBody.innerHTML = '';
         allProducts = products;
@@ -97,6 +127,11 @@ const initObserver = () => {
         if (entries[0].isIntersecting) {
             observer.disconnect();
             renderProducts(allProducts, currentConfig, true);
+            analytics.track('catalog_scroll_depth', {
+                items_shown: currentIndex,
+                total_filtered: allProducts.length,
+                has_search: Boolean(elements.searchInput?.value?.trim())
+            });
         }
     }, { rootMargin: '400px' });
     observer.observe(lastRow);
@@ -112,7 +147,7 @@ export const updateDollarUI = (data) => {
         const y = String(fecha.getFullYear()).slice(-2);
         elements.dollarDate.textContent = `(${d}/${m}/${y})`;
     }
-    if (elements.dollarInfo) elements.dollarInfo.hidden = false;
+    if (elements.dollarInfo) elements.dollarInfo.removeAttribute('hidden');
     if (elements.currencyToggle) elements.currencyToggle.style.display = "flex";
 };
 
@@ -138,6 +173,9 @@ export const setupTheme = () => {
         const isNowDark = document.body.classList.toggle('dark-mode');
         localStorage.setItem('theme', isNowDark ? 'dark' : 'light');
         updateThemeIcon(isNowDark);
+        analytics.track('theme_toggle', {
+            to_theme: isNowDark ? 'dark' : 'light'
+        });
         setTimeout(() => {
             document.documentElement.classList.remove('no-transitions');
         }, 100);

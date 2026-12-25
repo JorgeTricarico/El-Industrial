@@ -17,11 +17,11 @@
 
 ## Última actualización
 
-- **Fecha:** 2026-11-11
+- **Fecha:** 2026-12-25
 - **Agente:** Antigravity (sesión de Jorge)
-- **Commit head al cierre:** 868beaf
-- **Tests:** 96/96 suite completa ✅ (post_deploy_check, healthcheck, system_audit, node_pulse, alert_throttle, heartbeat_io)
-- **Producción:** verde — Pi 5 corrió 10/11 10:00 AR (`outcome=updated`), deploy Netlify 6af3156cf0f210e44312516f OK. Post-deploy check en Pi 5 verde.
+- **Commit head al cierre:** (este commit)
+- **Tests:** 243 passed local + 5/5 node analytics test (suite completa Linux + coverage en Pi 5 / CI).
+- **Producción:** verde — `raspberrypi5` corrió 25/12 10:00 AR (`outcome=updated`), deploy Netlify OK.
 
 ---
 
@@ -93,6 +93,13 @@
 
 > Solo cambios que afectan operación. Detalles en git log.
 
+- **2026-12-25** Analytics frontend (PostHog Cloud, multi-tenant, opt-in vía `config/branding.json`) + eliminación integral de falsas alertas/spam en Telegram:
+  * Nuevo módulo `js/modules/analytics.js` (no bloqueante, ignora `navigator.webdriver`, `localhost` y `?notrack=1`; eventos `catalog_loaded`, `product_search`, `currency_toggle`, `price_tooltip_view`, `theme_toggle`, `catalog_scroll_depth`, `text_copied`, `frontend_error`). Sin key en `branding.json` opera como no-op seguro.
+  * `e2e_post_deploy.yml`: Node 20 → 22, `npm ci || npm install`, y alerta Telegram atada estrictamente a `steps.e2e.outcome == 'failure'` (antes un fallo de `Install deps` enviaba 2 alertas falsas/día).
+  * `failover.yml` y `fallback_sync.yml`: verifican commit real del día (`Actualizacion automatica ... [run:YY-MM-DD]`) y pulso de nodos locales `<26h` antes de alertar offline; eliminado `notify_pi_offline.py` duplicado en `fallback_sync.yml`.
+  * `run_daily.sh`, `healthcheck.py`, `nightly_report.py`: `supplier_down` (exit 3) ya no dispara `aiops_remediate.py` ni marca nodo roto; solo escala en `healthcheck.py` tras `>=4` corridas seguidas y `>=24h`, y en `nightly_report.py` tras `>=3` días con throttle 12h y `trigger_aiops=False`. Eliminado tech-alert en días `negligible`.
+  * `heartbeat_io.py`, `update_products.py`, `system_audit.py`, `infra/nodes.yml`: normalización e ignorado de runners efímeros `runnervm*`/`fv-az*`; `demo-electricidad` (`state=testing`) omitido en `check_tenants_deploys`; backups marcados `optional: true` (`DESKTOP-MI43BOU`, `iQual-Mint`) silenciosos mientras el `primary` esté sano; `system_audit.main()` no envía Telegram cuando `total == 0`.
+  * `post_deploy_check.py`: freshness check weekend-aware con gracia de +20h (igual que `healthcheck.py`).
 - **2026-11-11** `868beaf` Eliminación integral de falsos positivos y hardening de alertas:
   * Dead-man switch (`healthcheck.py`): alineado con la política de `quiet_skip` de `nightly_report` (hasta 7 días sin Telegram si no hay cambios de precio y los nodos corren a diario; solo escala de inmediato si el cluster entero está caído).
   * Rate-limiting en `post_deploy_check.py`: integrado con `alert_throttle` (ventana 30m) para evitar alertas duplicadas repetitivas.

@@ -17,6 +17,8 @@ jobs:
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 30
 
       - name: Verify if update is needed
         id: check_sync
@@ -37,6 +39,43 @@ jobs:
           # Skip si Domingo y no estamos en garantia (defecto Lun-Sab).
           if [ "$WEEKDAY" = "7" ]; then
             echo "Domingo. Skip fallback (no es dia garantizado)."
+            echo "skip=true" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          # Si ya hubo commit real de precios hoy, quiet_skip es normal -> skip.
+          REAL_TODAY=$(git log origin/main --format=%s -30 2>/dev/null | \
+            grep -F "$TODAY_TAG" | grep -c "^Actualizacion automatica" || true)
+          if [ "${REAL_TODAY:-0}" -gt 0 ]; then
+            echo "Update real ya presente hoy ($TODAY_TAG). Quiet-skip es normal. Skip."
+            echo "skip=true" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          # Si algun nodo local pulso en <26h, no es caida de nodos -> skip.
+          LOCAL_AGE_INT=$(python3 -c "
+          import json, datetime
+          try:
+              hb = json.load(open('status/heartbeat.json'))
+          except Exception:
+              print(999); raise SystemExit
+          now = datetime.datetime.now()
+          ages = []
+          for name, n in hb.get('nodes', {}).items():
+              low = name.lower()
+              if name == 'github-actions' or low.startswith('runnervm') or low.startswith('fv-az'):
+                  continue
+              lr = n.get('last_run')
+              if not lr: continue
+              try:
+                  dt = datetime.datetime.fromisoformat(lr.replace('Z',''))
+                  ages.append((now - dt).total_seconds() / 3600)
+              except Exception:
+                  continue
+          print(int(min(ages)) if ages else 999)
+          ")
+          if [ "${LOCAL_AGE_INT:-999}" -lt 26 ]; then
+            echo "Nodo local vivo (${LOCAL_AGE_INT}h < 26h). Skip fallback."
             echo "skip=true" >> $GITHUB_OUTPUT
             exit 0
           fi
@@ -94,15 +133,7 @@ jobs:
           echo "OK: 3 LLM keys + telegram presentes"
 
       # NOTA: la API de Bertual NO es accesible desde runners de GitHub Actions (timeout).
-      # Por eso este fallback NO intenta update_products.py — solo avisa al cliente
-      # que la Pi no respondio y corre el reporte con el daily_accum que haya.
-      - name: Notificar que la Pi no respondio hoy
-        if: steps.check_sync.outputs.skip == 'false'
-        env:
-          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python scripts/notify_pi_offline.py
-
+      # notify_pi_offline.py ya lo cubre failover.yml 15m antes (evitamos duplicado).
       - name: Intentar reporte con datos previos (best effort)
         if: steps.check_sync.outputs.skip == 'false'
         continue-on-error: true

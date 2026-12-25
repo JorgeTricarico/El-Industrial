@@ -16,7 +16,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 30
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -56,6 +58,61 @@ jobs:
             TODAY_TAG="[run:$FILE_DATE]"
             TODAY_AR=$(date -d "yesterday" +%Y-%m-%d)
             WEEKDAY=$(date -d "yesterday" +%u)
+          fi
+
+          # 1) Si un nodo local ya hizo commit real de precios hoy, quiet_skip es
+          # normal (sin cambios de precio no se manda Telegram y last_telegram_iso
+          # no cambia). No disparar alerta falsa de "Nodo Local Offline".
+          REAL_TODAY=$(git log origin/main --format=%s -30 2>/dev/null | \
+            grep -F "$TODAY_TAG" | grep -c "^Actualizacion automatica" || true)
+          if [ "${REAL_TODAY:-0}" -gt 0 ]; then
+            echo "Nodo local ya actualizo precios hoy ($TODAY_TAG). Quiet-skip es normal. Watchdog en espera."
+            exit 0
+          fi
+
+          # 2) Revisar salud real de los nodos LOCALES (excluyendo runners efimeros de GH).
+          LOCAL_STATUS=$(python3 -c "
+          import json, datetime
+          try:
+              hb = json.load(open('status/heartbeat.json'))
+          except Exception:
+              print('none:999:'); raise SystemExit
+          nodes = hb.get('nodes', {})
+          now = datetime.datetime.now()
+          best = None
+          for name, n in nodes.items():
+              low = name.lower()
+              if name == 'github-actions' or low.startswith('runnervm') or low.startswith('fv-az'):
+                  continue
+              lr = n.get('last_run')
+              if not lr: continue
+              try:
+                  dt = datetime.datetime.fromisoformat(lr.replace('Z',''))
+                  age = (now - dt).total_seconds() / 3600
+              except Exception:
+                  continue
+              outcome = n.get('last_outcome') or n.get('status') or ''
+              if best is None or age < best[0]:
+                  best = (age, outcome, name)
+          if best is None:
+              print('none:999:')
+          else:
+              print(f'{best[2]}:{best[0]:.1f}:{best[1]}')
+          ")
+          LOCAL_AGE_INT=$(echo "$LOCAL_STATUS" | cut -d: -f2 | cut -d. -f1)
+          LOCAL_OUTCOME=$(echo "$LOCAL_STATUS" | cut -d: -f3)
+          echo "Ultimo nodo local: $LOCAL_STATUS"
+
+          if [ "${LOCAL_AGE_INT:-999}" -lt 26 ]; then
+            if [ "$LOCAL_OUTCOME" = "updated" ] || [ "$LOCAL_OUTCOME" = "dup_skip" ]; then
+              echo "Nodo local vivo (<26h, outcome=$LOCAL_OUTCOME). Quiet-skip normal, no se alerta offline."
+              exit 0
+            fi
+            if [ "$LOCAL_OUTCOME" = "supplier_down" ]; then
+              echo "Nodo local vivo (<26h, outcome=supplier_down). NO esta offline: solo fallo el proveedor. Sin alerta de nodo offline."
+              python3 scripts/nightly_report.py || true
+              exit 0
+            fi
           fi
 
           # Determinar tenants pendientes de Telegram para HOY
@@ -117,7 +174,7 @@ jobs:
             fi
           fi
 
-          echo "Activando failover (sin fetch a Bertual, manda filler)."
+          echo "Activando failover real: ningun nodo local pulso en <26h."
           python3 scripts/notify_pi_offline.py || true
           python3 scripts/nightly_report.py || true
 

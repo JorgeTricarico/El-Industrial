@@ -61,3 +61,20 @@ def test_update_telegram_global(tmp_path):
     assert out["last_telegram_provider"] == "gemini"
     # Nodos siguen ahi
     assert out["nodes"]["pi"]["last_run"] == "t1"
+
+
+def test_normalize_ephemeral_runner_name(tmp_path, monkeypatch):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    assert heartbeat_io.normalize_node_name("runnervm5g69j") == "github-actions"
+    assert heartbeat_io.normalize_node_name("fv-az123") == "github-actions"
+    assert heartbeat_io.normalize_node_name("raspberrypi5") == "raspberrypi5"
+    assert heartbeat_io.is_ephemeral_runner("runnervm5g69j") is True
+    assert heartbeat_io.is_ephemeral_runner("raspberrypi5") is False
+
+    heartbeat_io.write_node(str(tmp_path), "runnervmabc12", {"last_run": "t1", "status": "ok"})
+    out = heartbeat_io.read(str(tmp_path))
+    assert "github-actions" in out["nodes"]
+    assert "runnervmabc12" not in out["nodes"]
+
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    assert heartbeat_io.normalize_node_name("custom-host") == "github-actions"

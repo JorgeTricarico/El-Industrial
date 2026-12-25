@@ -24,15 +24,18 @@ load_dotenv(ENV_FILE, override=True)
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
 THRESHOLD_HOURS = 26  # tolera un dia + 2h de margen
-# Fallo sostenido del proveedor: cuantas corridas seguidas sin precios hacen
-# falta para escalar. Un supplier_down aislado es esperado (lo cubre el filler
-# Lun-Sab); recien alertamos cuando el proveedor esta caido de forma sostenida.
+# Fallo sostenido del proveedor:
+# - api_fail (error real de codigo/parsing/creds): alertar con 3 corridas seguidas.
+# - supplier_down (timeout / No route to host / HTTP 500 externo): alertar solo si
+#   hay >= 4 corridas seguidas cubriendo >= 24h (evita ruido por caidas nocturnas).
 SUSTAINED_FAIL_RUNS = 3
 SUSTAINED_FAIL_STATES = ("api_fail", "supplier_down")
-# Outcomes que representan un FALLO de la ultima corrida de un nodo. Un backup
-# que hace dup_skip (deferido al primary) NO esta en esta lista: es sano.
+SUSTAINED_SUPPLIER_DOWN_RUNS = int(os.getenv("SUSTAINED_SUPPLIER_DOWN_RUNS", "4"))
+SUSTAINED_SUPPLIER_DOWN_HOURS = float(os.getenv("SUSTAINED_SUPPLIER_DOWN_HOURS", "24"))
+# Outcomes que representan un FALLO real de un nodo. Un backup que hace dup_skip
+# o un nodo que no pudo contactar al proveedor externo (supplier_down) NO esta roto.
 NODE_FAILURE_OUTCOMES = frozenset({
-    "supplier_down", "supplier_fail", "api_fail",
+    "supplier_fail", "api_fail",
     "partial_fail", "nightly_fail", "pull_fail", "disk_low", "push_fail", "no_tenants", "venv_fail",
 })
 
@@ -162,6 +165,35 @@ def detect_version_drift(heartbeat):
     return drifts
 
 
+def _is_ephemeral_node(name):
+    """True para runners efimeros de GitHub Actions (no son nodos locales)."""
+    sys.path.insert(0, SCRIPT_DIR)
+    try:
+        import heartbeat_io
+        return heartbeat_io.is_ephemeral_runner(name)
+    finally:
+        if SCRIPT_DIR in sys.path:
+            sys.path.remove(SCRIPT_DIR)
+
+
+def _span_hours(runs):
+    """Horas transcurridas entre la corrida mas vieja y la mas nueva (o ahora)."""
+    dts = []
+    for r in runs:
+        ts = r.get("ts")
+        if not ts:
+            continue
+        try:
+            dts.append(datetime.fromisoformat(str(ts).replace("Z", "")))
+        except ValueError:
+            continue
+    if not dts:
+        return 0.0
+    oldest = min(dts)
+    newest = max(dts)
+    return max((newest - oldest).total_seconds(), (datetime.now() - oldest).total_seconds()) / 3600
+
+
 def diagnose():
     """Devuelve (status, mensaje). status='ok' o 'alert'."""
     problems = []
@@ -170,11 +202,14 @@ def diagnose():
     if hb is None or not hb.get("nodes"):
         problems.append("Sin heartbeat. Ningun nodo reporto aun.")
     else:
-        # Multi-nodo: si TODOS los nodos tienen last_run > umbral, alertamos.
+        # Multi-nodo: si TODOS los nodos locales tienen last_run > umbral, alertamos.
         # Si al menos uno corrio reciente, OK (el sistema esta vivo aunque
         # alguno del clúster este caido — eso lo cubre system_audit).
+        # Ignoramos hostnames efimeros de GH Actions (github-actions, runnervm*, fv-az*).
         ages = []
         for name, entry in hb["nodes"].items():
+            if _is_ephemeral_node(name):
+                continue
             age = hours_since(entry.get("last_run", ""))
             if age is not None:
                 # last_outcome es el signal MAS FRESCO: el pulse corre en cada
@@ -193,11 +228,8 @@ def diagnose():
                     f"Heartbeat viejo: nodo mas reciente ({min_age_node}) hace {min_age:.1f}h "
                     f"(umbral {THRESHOLD_HOURS}h). Detalle: {detail}."
                 )
-            # Fallo en la corrida mas RECIENTE de un nodo — solo si es reciente.
-            # Un fallo viejo de un nodo que no volvio a correr NO es incidente
-            # activo (lo cubren check_node_heartbeats, detect_public_site_stale y
-            # el streak de supplier_down). Evita el falso positivo perpetuo de un
-            # backup con status viejo que ahora dup_skipea (fix 2026-07-01).
+            # Fallo en la corrida mas RECIENTE de un nodo — solo si es reciente
+            # y es un fallo real del nodo (no supplier_down externo).
             for name, age, outcome in ages:
                 if age <= THRESHOLD_HOURS and outcome in NODE_FAILURE_OUTCOMES:
                     problems.append(
@@ -221,21 +253,28 @@ def diagnose():
                     f"(ultimo proveedor: {hb.get('last_telegram_provider', '?')})."
                 )
 
-    # Fallo SOSTENIDO del proveedor: N corridas seguidas sin obtener precios.
-    # Cubre supplier_down (timeout/500) Y api_fail (error de la API). Antes solo
-    # miraba api_fail, dejando pasar un outage sostenido de supplier_down hasta
-    # que detect_public_site_stale lo agarraba recien a las 26h+ (gap P13,
-    # 2026-07-01). Un supplier_down aislado NO alerta (lo cubre el filler
-    # Lun-Sab); recien escalamos con >= SUSTAINED_FAIL_RUNS corridas seguidas.
-    last_runs = last_n_runs(SUSTAINED_FAIL_RUNS)
-    if (len(last_runs) >= SUSTAINED_FAIL_RUNS
-            and all(r.get("api") in SUSTAINED_FAIL_STATES for r in last_runs)):
-        estados = ", ".join(r.get("api", "?") for r in last_runs)
+    # Fallo SOSTENIDO del proveedor:
+    # 1) api_fail (error interno/codigo/creds): escala con 3 corridas seguidas.
+    last_api_runs = last_n_runs(SUSTAINED_FAIL_RUNS)
+    if (len(last_api_runs) >= SUSTAINED_FAIL_RUNS
+            and all(r.get("api") == "api_fail" for r in last_api_runs)):
+        estados = ", ".join(r.get("api", "?") for r in last_api_runs)
         problems.append(
-            f"Las ultimas {len(last_runs)} corridas fallaron contra la API Bertual "
-            f"(estados: {estados}). Proveedor caido sostenido — el filler cubre al "
-            f"cliente pero la data NO se esta actualizando."
+            f"Las ultimas {len(last_api_runs)} corridas fallaron contra la API Bertual "
+            f"(estados: {estados}). Error de API sostenido — revisar credenciales o adapter."
         )
+    else:
+        # 2) supplier_down (caida externa de Bertual): escala solo si >= 4 corridas
+        # seguidas Y >= 24h sin responder (evita ruido por caidas nocturnas).
+        last_down_runs = last_n_runs(SUSTAINED_SUPPLIER_DOWN_RUNS)
+        if (len(last_down_runs) >= SUSTAINED_SUPPLIER_DOWN_RUNS
+                and all(r.get("api") in SUSTAINED_FAIL_STATES for r in last_down_runs)):
+            span_h = _span_hours(last_down_runs)
+            if span_h >= SUSTAINED_SUPPLIER_DOWN_HOURS:
+                problems.append(
+                    f"Proveedor Bertual sin respuesta sostenida ({len(last_down_runs)} corridas, "
+                    f">{span_h:.0f}h). Nodos locales OK; el sitio sigue sirviendo la ultima lista valida."
+                )
 
     problems.extend(detect_version_drift(hb))
 

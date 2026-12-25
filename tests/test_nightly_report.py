@@ -667,3 +667,43 @@ def test_process_tenant_report_suppresses_tech_alert_if_days_lt_2(mock_send, moc
     log_calls = [args[0] for args, kwargs in mock_log.call_args_list]
     assert "tech_alert_suppressed" in log_calls
 
+
+@patch('nightly_report._is_guaranteed_day', return_value=True)
+@patch('nightly_report._send_tech_alert')
+@patch('nightly_report.send_telegram', return_value=True)
+def test_process_tenant_report_supplier_down_day3_no_aiops(mock_send, mock_alert, mock_guaranteed, tmp_path, monkeypatch):
+    """Al 3er dia de supplier_down envia aviso sin disparar AIOps."""
+    import heartbeat_io
+    old = (datetime.now() - timedelta(days=3)).isoformat()
+    status_root = tmp_path / "status"
+    status_root.mkdir(exist_ok=True)
+    heartbeat_io.update_telegram(str(status_root), "gemini", old, slug="alpha")
+    (status_root / "metrics.jsonl").write_text(
+        json.dumps({"tenant": "alpha", "api": "supplier_down"}) + "\n"
+    )
+    tenants_dir = tmp_path / "tenants"
+    (tenants_dir / "alpha").mkdir(parents=True)
+    monkeypatch.setattr(nightly_report, "TENANTS_DIR", str(tenants_dir))
+    monkeypatch.setattr(nightly_report, "STATUS_DIR", str(status_root))
+    res = nightly_report.process_tenant_report({"slug": "alpha", "state": "active"})
+    assert res["status"] == "quiet_skip"
+    assert mock_alert.called
+    assert mock_alert.call_args.kwargs.get("trigger_aiops") is False
+
+
+@patch('nightly_report._send_tech_alert')
+@patch('nightly_report.send_telegram', return_value=True)
+def test_process_tenant_report_negligible_no_tech_alert(mock_send, mock_alert, tmp_path, monkeypatch):
+    """Dias negligible (redondeo) hacen quiet_skip sin spammear tech alert."""
+    accum = {
+        "updated": {"1": {"code": "1", "name": "Tornillo", "old": 100.0, "new": 100.2}},
+        "new": {},
+    }
+    tenants_dir, _ = _setup_tenant_with_accum(tmp_path, slug="alpha", accum=accum)
+    monkeypatch.setattr(nightly_report, "TENANTS_DIR", str(tenants_dir))
+    monkeypatch.setattr(nightly_report, "STATUS_DIR", str(tmp_path / "status"))
+    res = nightly_report.process_tenant_report({"slug": "alpha", "state": "active"})
+    assert res["status"] == "quiet_skip"
+    assert not mock_alert.called
+    assert not mock_send.called
+

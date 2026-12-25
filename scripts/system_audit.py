@@ -107,14 +107,47 @@ def load_tenants():
         return []
 
 
+def _load_nodes_registry():
+    """Lee infra/nodes.yml y retorna dict {hostname: node_entry}. {} si no existe."""
+    registry_path = os.path.join(BASE_DIR, "infra", "nodes.yml")
+    if not os.path.exists(registry_path):
+        return {}
+    try:
+        import yaml
+        with open(registry_path, "r", encoding="utf-8") as f:
+            data = yaml.safe_load(f) or {}
+        return {n["hostname"]: n for n in data.get("nodes", []) if n.get("hostname")}
+    except Exception:
+        return {}
+
+
+def _is_primary_healthy(hb, declared, max_hours=36):
+    """True si al menos un nodo primary active pulso dentro de max_hours."""
+    nodes_hb = hb.get("nodes", {})
+    now = datetime.now()
+    for hostname, meta in declared.items():
+        if meta.get("role") != "primary" or meta.get("state") != "active":
+            continue
+        last = (nodes_hb.get(hostname) or {}).get("last_run")
+        if not last:
+            continue
+        try:
+            dt = datetime.fromisoformat(last.replace("Z", ""))
+            if (now - dt).total_seconds() / 3600 <= max_hours:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 def check_tenants_deploys(tenants):
-    """Para cada tenant active/testing, verifica que el .gz mas reciente
-    sea fresco. Reporta tenants con el ultimo dataset > N horas."""
+    """Para cada tenant active, verifica que el .gz mas reciente sea fresco.
+    Saltea tenants testing/inactive (su data es estatica por diseno)."""
     problems = []
     now = datetime.now()
     for t in tenants:
         slug = t.get("slug", "?")
-        if t.get("state") not in ("active", "testing"):
+        if t.get("state") != "active":
             continue
         data_dir = os.path.join(TENANTS_DIR, slug, "data")
         if not os.path.isdir(data_dir):
@@ -170,6 +203,9 @@ def check_env_keys(tenants):
 def check_node_heartbeats():
     """Itera nodos en status/heartbeat.json y alerta de cada nodo cuyo
     last_run sea > N dias atras. Schema multi-nodo (M4, 2026-05-17).
+
+    Ignora runners efimeros de GH Actions, nodos retired/paused_offline y
+    backups marked optional: true mientras el primary este sano.
     """
     problems = []
     sys.path.insert(0, SCRIPT_DIR)
@@ -182,7 +218,17 @@ def check_node_heartbeats():
     nodes = hb.get("nodes", {})
     if not nodes:
         return ["status/heartbeat.json sin nodos — ningun nodo reporto aun"]
+    declared = _load_nodes_registry()
+    primary_ok = _is_primary_healthy(hb, declared) if declared else False
     for node, entry in nodes.items():
+        if heartbeat_io.is_ephemeral_runner(node):
+            continue
+        meta = declared.get(node)
+        if meta:
+            if meta.get("state") in ("retired", "paused_offline"):
+                continue
+            if meta.get("optional") and primary_ok:
+                continue
         last = entry.get("last_run")
         if not last:
             problems.append(f"heartbeat sin campo last_run (nodo {node})")
@@ -380,13 +426,16 @@ def check_cluster_registry():
     hb = heartbeat_io.read(STATUS_DIR)
     pulsed_hosts = set(hb.get("nodes", {}).keys())
     declared = {n["hostname"]: n for n in registry.get("nodes", []) if n.get("hostname")}
+    primary_ok = _is_primary_healthy(hb, declared)
 
     # Nodos active sin pulso reciente
     for hostname, node in declared.items():
         if node.get("state") != "active":
             continue
-        if hostname == "github-actions":
+        if heartbeat_io.is_ephemeral_runner(hostname):
             continue  # GH no escribe heartbeat por si mismo (corre en ubuntu-latest efimero)
+        if node.get("optional") and primary_ok:
+            continue  # Backup opcional silencioso mientras el primary este sano
         entry = hb.get("nodes", {}).get(hostname)
         if not entry:
             problems.append(
@@ -410,8 +459,8 @@ def check_cluster_registry():
         except ValueError:
             problems.append(f"nodo '{hostname}': last_run no parseable: {last!r}")
 
-    # Nodos con pulso pero no declarados (sin onboardear)
-    undeclared = pulsed_hosts - set(declared.keys())
+    # Nodos con pulso pero no declarados (sin onboardear), ignorando runners efimeros
+    undeclared = {h for h in (pulsed_hosts - set(declared.keys())) if not heartbeat_io.is_ephemeral_runner(h)}
     for hostname in undeclared:
         problems.append(
             f"nodo '{hostname}' pulsa pero NO esta en infra/nodes.yml. "
@@ -508,7 +557,10 @@ def main():
     sections, total = run_audit()
     body = format_report(sections, total)
     print(body)
-    send_alert(body)
+    if total > 0:
+        send_alert(body)
+    else:
+        print("[audit] Sin observaciones — no se envia Telegram.")
     # Audit es informativo: no fallamos el workflow para no spammear.
     return 0
 

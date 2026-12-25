@@ -341,10 +341,31 @@ def _send_to_chat(chat_id, message, name=""):
         log_metric("telegram_plain_fail", f"{name}({chat_id}) {type(e).__name__}: {e}")
     return False
 
-def _send_tech_alert(text):
-    """Envia alerta tecnica al chat de admin/dev."""
+def _send_tech_alert(text, trigger_aiops=True):
+    """Envia alerta tecnica al chat de admin/dev.
+
+    Si trigger_aiops=False (ej. caida externa esperada de Bertual), aplica
+    throttle de 12h para no spammear en cada corrida y NO dispara aiops_remediate.
+    """
     if not TELEGRAM_TOKEN:
         return
+    if not trigger_aiops:
+        try:
+            import sys
+            sys.path.insert(0, SCRIPT_DIR)
+            try:
+                import alert_throttle
+                send_ok, reason = alert_throttle.should_send(
+                    [text], window_min=720, status_dir=STATUS_DIR
+                )
+                if not send_ok:
+                    log_metric("tech_alert_throttled", reason)
+                    return
+            finally:
+                if SCRIPT_DIR in sys.path:
+                    sys.path.remove(SCRIPT_DIR)
+        except Exception:
+            pass
     try:
         import clients as _c
     except ImportError:
@@ -360,8 +381,8 @@ def _send_tech_alert(text):
         except requests.RequestException:
             pass
 
-    # AIOps: Invoke unattended remediation agent if this is a technical alert (not an info log)
-    if "⚠️" in text or "error" in text.lower() or "fail" in text.lower() or "falla" in text.lower():
+    # AIOps: solo cuando trigger_aiops=True y es una alerta tecnica real
+    if trigger_aiops and ("⚠️" in text or "error" in text.lower() or "fail" in text.lower() or "falla" in text.lower()):
         try:
             import subprocess, sys
             aiops_script = os.path.join(SCRIPT_DIR, "aiops_remediate.py")
@@ -794,8 +815,11 @@ def process_tenant_report(tenant):
         if no_accum_filler and not force:
             last_api = _get_tenant_last_api_status(slug)
             if last_api == "supplier_down":
-                if days is not None and days >= 2:
-                    _send_tech_alert(f"⚠️ Alerta Técnica ({slug}): Proveedor caído (Timeout/500 en Bertual/Haedo). El sistema intentará reintentar en las próximas horas.")
+                if days is not None and days >= 3:
+                    _send_tech_alert(
+                        f"ℹ️ Proveedor sin respuesta ({slug}): {days}d sin novedades de Bertual/Haedo. Nodos locales OK.",
+                        trigger_aiops=False,
+                    )
                 else:
                     log_metric("tech_alert_suppressed", f"{slug}: supplier_down alert suppressed (days={days})")
             else:
@@ -826,7 +850,6 @@ def process_tenant_report(tenant):
 
         if magnitude["class"] == "negligible" and not force:
             log_metric("nightly_quiet_skip", f"{slug}: cambios negligible, no se notifica")
-            _send_tech_alert(f"ℹ️ Info ({slug}): Día tranquilo (cambios insignificantes). No se notificó al cliente para evitar ruido.")
             result["status"] = "quiet_skip"
             if not no_accum_filler and os.path.exists(accum_path):
                 _archive_accum(accum_path, tenant_status_dir)

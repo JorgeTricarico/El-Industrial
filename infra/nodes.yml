@@ -43,6 +43,7 @@ nodes:
 
   - hostname: DESKTOP-MI43BOU
     role: backup
+    optional: true
     cron: "0 21 * * 1-6"           # Lun-Sab 21:00 AR (offset +1h del primary)
     location: "WSL Jorge personal"
     can_fetch_supplier: true
@@ -65,6 +66,7 @@ nodes:
 
   - hostname: iQual-Mint
     role: backup
+    optional: true
     cron: "30 20 * * 1-6"          # 20:30 AR (+30m del primary)
     location: "Tailscale 100.115.152.45 (Servidor Mint/Nextcloud)"
     can_fetch_supplier: true
