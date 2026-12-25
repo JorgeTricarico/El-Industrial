@@ -93,6 +93,16 @@
 
 > Solo cambios que afectan operación. Detalles en git log.
 
+- **2026-12-25** Fix CI (`Tests Pipeline` y `E2E Post-Deploy`):
+  * `tests/conftest.py`: fixture `_isolate_ci_env` elimina `GITHUB_ACTIONS` por defecto para evitar que los 6 tests de `test_node_pulse.py` y `test_heartbeat_io.py` fuercen `github-actions` en CI (fallaba desde 11/11).
+  * `e2e_post_deploy.yml`: fijado `runs-on: ubuntu-24.04`, `@playwright/test@latest` (`1.66.1`), y pasos separados (`npm ci` + `npx playwright install chromium --with-deps`); fallaba en `Install deps` desde el 16/11 cuando `ubuntu-latest` rodó de versión.
+- **2026-12-25** Auto-mantenimiento autónomo con Antigravity (Orca Automations):
+  * `scripts/maintenance_precheck.py`: precheck read-only (workflows críticos GH Actions, `healthcheck.diagnose()`, sitio Netlify); exit 0 despierta agente, exit 1 saltea (0 tokens).
+  * `scripts/posthog_summary.py`: resumen semanal/bajo demanda vía HogQL (visitas, dispositivos recurrentes, top búsquedas, sin resultados, features y `ref_source`). Lee `POSTHOG_PERSONAL_API_KEY` de `.env` local (gitignored).
+  * 2 Orca Automations creadas (`provider=antigravity`, `workspaceMode=existing`, `timezone=America/Argentina/Buenos_Aires`):
+    - **Diaria 09:30 AR** (`2589253c-626e-47c6-8107-cf0576faea97`, con `--precheck "python scripts/maintenance_precheck.py"`): solo se ejecuta si hay un fallo real.
+    - **Semanal Lunes 10:00 AR** (`6f3a5bd3-3ac3-46d7-ac9e-8a53a2bd1d80`): salud integral + resumen de métricas PostHog al admin Telegram.
+  * Complementa `scripts/auto_fix.py` (break-glass ≥72h sin update), ya activo en crontab de WSL (`0 13,20 * * *`).
 - **2026-12-25** Analytics frontend (PostHog Cloud, multi-tenant, opt-in vía `config/branding.json`) + eliminación integral de falsas alertas/spam en Telegram:
   * Nuevo módulo `js/modules/analytics.js` (no bloqueante, ignora `navigator.webdriver`, `localhost` y `?notrack=1`; eventos `catalog_loaded`, `product_search`, `currency_toggle`, `price_tooltip_view`, `theme_toggle`, `catalog_scroll_depth`, `text_copied`, `frontend_error`). Sin key en `branding.json` opera como no-op seguro.
   * `e2e_post_deploy.yml`: Node 20 → 22, `npm ci || npm install`, y alerta Telegram atada estrictamente a `steps.e2e.outcome == 'failure'` (antes un fallo de `Install deps` enviaba 2 alertas falsas/día).

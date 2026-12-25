@@ -24,6 +24,13 @@ except ImportError:
 
 
 @pytest.fixture(autouse=True)
+def _isolate_ci_env(monkeypatch):
+    """Evita que GITHUB_ACTIONS=true en CI fuerce hostname='github-actions'
+    en tests que validan hostnames locales. Los tests de CI lo setean explicito."""
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_status_dir(tmp_path, monkeypatch):
     # No creamos el directorio: cada script hace os.makedirs(..., exist_ok=True)
     # cuando lo necesita. Crear aca rompe tests que esperan un dir vacio.

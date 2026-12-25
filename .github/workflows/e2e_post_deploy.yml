@@ -18,13 +18,16 @@ on:
       - 'js/**'
       - 'index.html'
       - 'style.css'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/e2e_post_deploy.yml'
 
 env:
   TZ: America/Argentina/Buenos_Aires
 
 jobs:
   smoke:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -36,10 +39,11 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
-      - name: Install deps
-        run: |
-          npm ci --no-audit --no-fund || npm install --no-audit --no-fund
-          npx playwright install chromium --with-deps
+      - name: Install npm deps
+        run: npm ci --no-audit --no-fund
+
+      - name: Install Playwright Chromium
+        run: npx playwright install chromium --with-deps
 
       - name: Run E2E contra Netlify de produccion
         id: e2e
