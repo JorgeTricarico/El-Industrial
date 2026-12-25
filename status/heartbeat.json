@@ -1,14 +1,14 @@
 {
   "nodes": {
     "raspberrypi5": {
-      "version": "445fd53",
-      "last_pulled_iso": "2026-12-24T22:00:08.010450",
-      "last_run": "2026-12-24T22:00:08.149872",
-      "last_outcome": "dup_skip",
+      "version": "cfc20fe",
+      "last_pulled_iso": "2026-12-25T10:00:07.779463",
+      "last_run": "2026-12-25T10:00:50.180523",
+      "last_outcome": "updated",
       "role_declared": "primary",
-      "note": "commit-marker [run:26-12-24] con update real ya presente",
+      "note": "update_products+nightly OK",
       "status": "ok",
-      "duration_s": 5.71
+      "duration_s": 3.42
     },
     "DESKTOP-MI43BOU": {
       "version": "246f299",
