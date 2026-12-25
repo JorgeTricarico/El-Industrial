@@ -10,5 +10,9 @@
   "socialLinks": {
     "whatsapp": "https://wa.me/5491157551066",
     "web": "https://elindustrial.com.ar"
+  },
+  "analytics": {
+    "posthogKey": "phc_vk4xX75bJVFLxtMbAXQLG93ftCctBzEAG5QJ7NWXq9Rc",
+    "posthogHost": "https://us.i.posthog.com"
   }
 }
