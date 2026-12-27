@@ -547,6 +547,7 @@ def test_deadman_alerta_si_cluster_caido_y_telegram_vencido(tmp_path, monkeypatc
     (status_dir / "heartbeat.json").write_text(json.dumps(payload))
     monkeypatch.setattr(healthcheck, "STATUS_DIR", str(status_dir))
     monkeypatch.setattr(healthcheck, "detect_public_site_stale", lambda: [])
+    monkeypatch.setattr(healthcheck, "_expected_stale_hours", lambda: healthcheck.THRESHOLD_HOURS)
     status, problems = healthcheck.diagnose()
     assert status == "alert"
     assert any("Telegram no se envio" in p for p in problems)

@@ -17,11 +17,11 @@
 
 ## Última actualización
 
-- **Fecha:** 2026-12-25
-- **Agente:** Antigravity (sesión de Jorge)
+- **Fecha:** 2026-12-27
+- **Agente:** Antigravity (auto-mantenimiento diario)
 - **Commit head al cierre:** (este commit)
-- **Tests:** 243 passed local + 5/5 node analytics test (suite completa Linux + coverage en Pi 5 / CI).
-- **Producción:** verde — `raspberrypi5` corrió 25/12 10:00 AR (`outcome=updated`), deploy Netlify OK.
+- **Tests:** 263 tests (verificado en Pi 5 / CI con `--cov=scripts --cov-fail-under=58`).
+- **Producción:** verde — `raspberrypi5` corrió 26/12 10:00 AR (`api=ok`, `updates=0`, deploy Netlify OK) y pulsó `dup_skip` a las 20:00/22:00 AR; CI verde.
 
 ---
 
@@ -29,7 +29,7 @@
 
 | hostname           | rol                | online    | last_run AR        | last_telegram_iso       | notas |
 |--------------------|--------------------|-----------|--------------------|-------------------------|-------|
-| raspberrypi5       | primary            | ✅ vía TS | 2026-11-10 22:00  | 2026-11-07 (real send)  | Nodo primario oficial (64-bit aarch64). Cron `0 10,20,22 * * 1-6`. Fetchea Bertual, deploya Netlify y pushea git. |
+| raspberrypi5       | primary            | ✅ vía TS | 2026-12-26 22:00  | 2026-12-24 (gemini)     | Nodo primario oficial (64-bit aarch64). Cron `0 10,20,22 * * 1-6`. Fetchea Bertual, deploya Netlify y pushea git. |
 | iQual-Mint         | backup             | ✅ vía TS | 2026-11-11 00:50  | —                       | Nodo backup secundario always-on (cron 20:30 AR). Clón limpio en SSD, .env sincronizado, pulso probado. |
 | DESKTOP-MI43BOU    | backup             | ✅ WSL    | 2026-11-10 23:00  | —                       | WSL en HP EliteBook (i7elite). Cron `0 21 * * 1-6`. Activo y probado (dup_skip OK). |
 | raspberrypi        | retired            | ✅ vía TS | 2026-10-02 20:00  | —                       | Retirado formalmente en oct-2026 (hardware 32-bit 1GB RAM). Crons comentados. |
@@ -93,6 +93,9 @@
 
 > Solo cambios que afectan operación. Detalles en git log.
 
+- **2026-12-27** Fix precheck read-only + test dominical:
+  * `scripts/maintenance_precheck.py`: cuando `HEAD` está detrás de `origin/main`, lee `origin/main:status/heartbeat.json` (y `metrics.jsonl` si aplica) en un directorio temporal sin tocar el working tree; elimina falsos positivos diarios de la automatización Orca.
+  * `tests/test_healthcheck.py`: `test_deadman_alerta_si_cluster_caido_y_telegram_vencido` fija `_expected_stale_hours` a `THRESHOLD_HOURS` (26h) para no fallar los domingos/lunes temprano.
 - **2026-12-25** Fix CI (`Tests Pipeline` y `E2E Post-Deploy`):
   * `tests/conftest.py`: fixture `_isolate_ci_env` elimina `GITHUB_ACTIONS` por defecto para evitar que los 6 tests de `test_node_pulse.py` y `test_heartbeat_io.py` fuercen `github-actions` en CI (fallaba desde 11/11).
   * `e2e_post_deploy.yml`: fijado `runs-on: ubuntu-24.04`, `@playwright/test@latest` (`1.66.1`), y pasos separados (`npm ci` + `npx playwright install chromium --with-deps`); fallaba en `Install deps` desde el 16/11 cuando `ubuntu-latest` rodó de versión.

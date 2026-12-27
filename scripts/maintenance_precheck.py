@@ -13,9 +13,13 @@ Chequeos:
   3. Disponibilidad basica del sitio publico en Netlify.
 """
 import argparse
+import contextlib
 import json
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 
 import requests
 
@@ -68,11 +72,90 @@ def check_github_workflows(repo=REPO, workflows=CRITICAL_WORKFLOWS):
     return issues
 
 
+def _fetch_origin_main(base_dir=BASE_DIR):
+    """Actualiza refs de origin/main sin modificar el working tree."""
+    try:
+        subprocess.run(
+            ["git", "-C", base_dir, "fetch", "origin", "main", "--quiet"],
+            timeout=TIMEOUT,
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
+        pass
+
+
+def _origin_ahead_count(base_dir=BASE_DIR, ref="origin/main"):
+    """Cantidad de commits en `ref` que todavia no estan en HEAD."""
+    try:
+        out = subprocess.check_output(
+            ["git", "-C", base_dir, "rev-list", "--count", f"HEAD..{ref}"],
+            timeout=TIMEOUT,
+            stderr=subprocess.DEVNULL,
+        )
+        return int(out.decode("utf-8", errors="replace").strip())
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError, OSError, ValueError):
+        return 0
+
+
+def _read_git_blob(base_dir, ref, rel_path):
+    """Lee un blob crudo (bytes) desde git sin tocar el working tree."""
+    try:
+        return subprocess.check_output(
+            ["git", "-C", base_dir, "show", f"{ref}:{rel_path}"],
+            timeout=TIMEOUT,
+            stderr=subprocess.DEVNULL,
+        )
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError, OSError):
+        return None
+
+
+@contextlib.contextmanager
+def _fresh_status_dir(healthcheck_mod, base_dir=BASE_DIR, ref="origin/main"):
+    """Si HEAD esta detras de origin/main, redirige STATUS_DIR a un dir temporal
+    con status/heartbeat.json de origin/main para evitar falsos positivos sin
+    hacer git pull sobre el working tree."""
+    _fetch_origin_main(base_dir)
+    if _origin_ahead_count(base_dir, ref) <= 0:
+        yield
+        return
+
+    hb_bytes = _read_git_blob(base_dir, ref, "status/heartbeat.json")
+    if hb_bytes is None:
+        yield
+        return
+
+    with tempfile.TemporaryDirectory(prefix="el_ind_precheck_") as tmp_dir:
+        with open(os.path.join(tmp_dir, "heartbeat.json"), "wb") as f:
+            f.write(hb_bytes)
+
+        metrics_bytes = _read_git_blob(base_dir, ref, "status/metrics.jsonl")
+        if metrics_bytes is not None:
+            with open(os.path.join(tmp_dir, "metrics.jsonl"), "wb") as f:
+                f.write(metrics_bytes)
+        else:
+            local_metrics = os.path.join(healthcheck_mod.STATUS_DIR, "metrics.jsonl")
+            if os.path.exists(local_metrics):
+                try:
+                    shutil.copy2(local_metrics, os.path.join(tmp_dir, "metrics.jsonl"))
+                except OSError:
+                    pass
+
+        orig_status_dir = healthcheck_mod.STATUS_DIR
+        healthcheck_mod.STATUS_DIR = tmp_dir
+        try:
+            yield
+        finally:
+            healthcheck_mod.STATUS_DIR = orig_status_dir
+
+
 def check_local_health():
     """Ejecuta `healthcheck.diagnose()` sin efectos externos."""
     try:
         import healthcheck
-        status, problems = healthcheck.diagnose()
+        with _fresh_status_dir(healthcheck):
+            status, problems = healthcheck.diagnose()
         if status == "alert" and problems:
             return [f"healthcheck: {p}" for p in problems]
     except Exception as e:
